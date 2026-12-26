@@ -1,0 +1,36 @@
+name: Deploy App
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: eu-north-1
+
+      - name: Upload app to S3
+        run: |
+          tar czf app.tgz backend frontend deploy/server-deploy.sh
+          aws s3 cp app.tgz s3://${{ vars.ARTIFACT_BUCKET }}/app/app.tgz
+
+      - name: Deploy to all nginx servers via SSM
+        run: |
+          CMD="/snap/bin/aws s3 cp s3://${{ vars.ARTIFACT_BUCKET }}/app/app.tgz /tmp/app.tgz --region eu-north-1 && rm -rf /tmp/app && mkdir /tmp/app && tar xzf /tmp/app.tgz -C /tmp/app && bash /tmp/app/deploy/server-deploy.sh"
+          aws ssm send-command \
+            --document-name AWS-RunShellScript \
+            --targets "Key=tag:Role,Values=nginx" \
+            --parameters "commands=[\"$CMD\"]" \
+            --query Command.CommandId --output text
